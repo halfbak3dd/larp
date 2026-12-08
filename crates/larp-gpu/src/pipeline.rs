@@ -647,6 +647,11 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
         parse_skip_hashes(&value)
     });
+    // The no-RT VBuffer arm: the title's raster f17 visibility/material path
+    // stays; the RT VBuffer writer and its RT consumer do not.
+    if let Some(shader) = shaders.iter().find(|shader| raster_vbuffer_skips(&shader.hash)) {
+        return Some(shader.hash.as_str());
+    }
     if hashes.is_empty() {
         return None;
     }
@@ -654,6 +659,16 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         .iter()
         .find(|shader| hashes.contains(&shader.hash))
         .map(|shader| shader.hash.as_str())
+}
+
+#[cfg(feature = "raster-vbuffer")]
+fn raster_vbuffer_skips(hash: &str) -> bool {
+    matches!(hash, "6d7fe7745ab9c6d8" | "2bf91065944bcff4")
+}
+
+#[cfg(not(feature = "raster-vbuffer"))]
+fn raster_vbuffer_skips(_hash: &str) -> bool {
+    false
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {

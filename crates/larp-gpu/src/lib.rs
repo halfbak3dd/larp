@@ -77,6 +77,8 @@ pub use copystat::Counting;
 pub mod descriptor;
 pub mod device;
 mod draw;
+#[cfg(feature = "raster-vbuffer")]
+mod raster_vbuffer;
 mod perf_flags;
 pub mod dxgi;
 pub mod fence;

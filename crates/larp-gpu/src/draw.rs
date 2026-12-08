@@ -6564,6 +6564,25 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
+            #[cfg(feature = "raster-vbuffer")]
+            {
+                let name = crate::pipeline::host_pipeline(self.pipeline as This)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                crate::raster_vbuffer::note_draw(
+                    self.pipeline,
+                    &name,
+                    self.topology,
+                    false,
+                    count,
+                    instances,
+                    from,
+                    0,
+                    first_instance,
+                    &self.targets,
+                    self.depth,
+                );
+            }
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         self.queried(list, ran);
@@ -6864,6 +6883,25 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
+            #[cfg(feature = "raster-vbuffer")]
+            {
+                let name = crate::pipeline::host_pipeline(self.pipeline as This)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                crate::raster_vbuffer::note_draw(
+                    self.pipeline,
+                    &name,
+                    self.topology,
+                    true,
+                    indices,
+                    instances,
+                    first,
+                    base,
+                    first_instance,
+                    &self.targets,
+                    self.depth,
+                );
+            }
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         self.queried(list, ran);

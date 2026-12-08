@@ -37,6 +37,8 @@ diagnostics = [
     "larp-loader/diagnostics",
     "larp-shader/diagnostics",
 ]
+# The raster VBuffer producer (no-RT build).
+raster-vbuffer = ["larp-gpu/raster-vbuffer"]
 # A Tracy profiler client (`larp-tracy`): zones, frame marks, plots and
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.
