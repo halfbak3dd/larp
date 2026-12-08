@@ -582,6 +582,10 @@ pub(crate) struct HostPipeline {
     /// A quad mask variant (`super::quad_pipeline`) of a title pipeline with
     /// no pixel stage, which it was given (`super::quad_mask_stage`).
     pub(crate) quad_stage: bool,
+    /// The raster VBuffer pre-pass variant: the title's vertex stage with
+    /// the layer's hit pixel shader, for the title's opaque visibility
+    /// program. `None` otherwise.
+    pub(crate) raster: Option<ID3D12PipelineState>,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
@@ -899,6 +903,7 @@ impl HostPipeline {
                 samples: 1,
                 sample_mask: u32::MAX,
                 quad_stage: false,
+                raster: None,
                 card_name: std::sync::OnceLock::new(),
             });
         }
@@ -956,6 +961,7 @@ impl HostPipeline {
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
+                raster: None,
                 card_name: std::sync::OnceLock::new(),
             });
         }
@@ -1069,6 +1075,17 @@ impl HostPipeline {
             cull = g.rasterizer.CullMode.0,
             "host pipeline: graphics state"
         );
+        #[cfg(feature = "raster-vbuffer")]
+        let raster = if shaders
+            .iter()
+            .any(|s| s.stage == "pixel" && s.hash == "2d0cace65bc05bb2")
+        {
+            crate::raster_vbuffer::hit_pipeline(&host.device, &desc)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "raster-vbuffer"))]
+        let raster = None;
         Some(HostPipeline {
             compute: false,
             mesh: false,
@@ -1082,6 +1099,7 @@ impl HostPipeline {
             samples: g.samples.Count.max(1),
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
+            raster,
             card_name: std::sync::OnceLock::new(),
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);

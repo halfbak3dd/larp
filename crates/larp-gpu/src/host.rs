@@ -17457,6 +17457,8 @@ impl Host {
                 if streamline {
                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
                 }
+                #[cfg(feature = "raster-vbuffer")]
+                crate::raster_vbuffer::frame();
                 presented(p.swap_chain.Present(0, present_flags()));
                 if streamline {
                     crate::slfg::after_present();

@@ -444,6 +444,14 @@ fn checkout_build_output(cwd: &Path) -> Option<PathBuf> {
     (cwd.join("Cargo.toml").is_file() && built.is_dir()).then_some(built)
 }
 
+/// The bytes of a named layer shader the build wrote (not a title
+/// replacement), for example `raster_vbuffer_hit.pixel.dxil`. `None` when
+/// the folder or the file is not there.
+pub fn named(name: &str) -> Option<Vec<u8>> {
+    let dir = folder().ok()?;
+    std::fs::read(dir.join(name)).ok()
+}
+
 fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let mut files = HashMap::new();
     let mut refused = 0u64;

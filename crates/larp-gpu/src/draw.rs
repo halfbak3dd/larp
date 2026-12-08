@@ -6583,6 +6583,10 @@ impl State {
                     self.depth,
                 );
             }
+            #[cfg(feature = "raster-vbuffer")]
+            if let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) {
+                self.raster_prepass(list, p, count, instances, from, first_instance);
+            }
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         self.queried(list, ran);
@@ -6591,6 +6595,72 @@ impl State {
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
+    }
+
+    /// The raster VBuffer pre-pass (`crate::raster_vbuffer`): the title's
+    /// opaque geometry and vertex shader into the layer's 480x272 hit
+    /// targets, with the layer's pixel shader. The title's targets,
+    /// viewport, scissor and pipeline are restored before the next command.
+    #[cfg(feature = "raster-vbuffer")]
+    fn raster_prepass(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
+        count: u32,
+        instances: u32,
+        from: u32,
+        first_instance: u32,
+    ) {
+        let Some(raster) = p.raster.as_ref() else { return };
+        let Some(targets) = crate::raster_vbuffer::targets() else { return };
+        let Some(host) = crate::host::host() else { return };
+        const HIT_VIEWPORT: D3D12_VIEWPORT = D3D12_VIEWPORT {
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: 480.0,
+            Height: 272.0,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        const HIT_SCISSOR: RECT = RECT {
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 272,
+        };
+        let ids = host.rtv(0, Some(&targets.ids), None);
+        let bary = host.rtv(1, Some(&targets.bary), None);
+        let dsv = host.dsv(&targets.depth, None);
+        if crate::raster_vbuffer::take_clear() {
+            let black = [0.0f32; 4];
+            // SAFETY: an open list, fresh views of live textures.
+            unsafe {
+                list.list.ClearRenderTargetView(ids, &black, None);
+                list.list.ClearRenderTargetView(bary, &black, None);
+                list.list
+                    .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(1), 1.0, 0, None);
+            }
+        }
+        let saved_handles = std::mem::take(&mut self.target_handles);
+        let saved_depth = self.depth_handle;
+        let saved_viewports = self.viewports.clone();
+        let saved_scissors = self.scissors.clone();
+        let rtvs = [ids, bary];
+        // SAFETY: an open list with everything set; the same vertex stage
+        // and root signature as the draw just made.
+        unsafe {
+            list.list
+                .OMSetRenderTargets(2, Some(rtvs.as_ptr()), false, Some(std::ptr::from_ref(&dsv)));
+            list.list.RSSetViewports(&[HIT_VIEWPORT]);
+            list.list.RSSetScissorRects(&[HIT_SCISSOR]);
+            list.list.SetPipelineState(raster);
+            list.list
+                .DrawInstanced(count, instances, from, first_instance);
+            list.list.SetPipelineState(&p.pso);
+        }
+        self.set_targets(list, &saved_handles, saved_depth);
+        viewports(list, &saved_viewports);
+        scissors(list, &saved_scissors);
     }
 
     /// A title draw on `list`, recorded on the host if `ran`: the title's

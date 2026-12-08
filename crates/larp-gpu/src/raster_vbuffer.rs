@@ -11,6 +11,157 @@
 
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The pre-pass clears its targets at the next draw after a frame boundary.
+static NEEDS_CLEAR: AtomicBool = AtomicBool::new(true);
+
+/// A frame boundary (a present): the pre-pass clears its targets at the
+/// next draw.
+pub(crate) fn frame() {
+    NEEDS_CLEAR.store(true, Ordering::Relaxed);
+}
+
+/// Whether the pre-pass must clear before drawing.
+pub(crate) fn take_clear() -> bool {
+    NEEDS_CLEAR.swap(false, Ordering::Relaxed)
+}
+
+/// The layer's hit targets: one record's raw fields per VBuffer pixel.
+#[cfg(feature = "raster-vbuffer")]
+pub(crate) struct Targets {
+    pub(crate) ids: ID3D12Resource,
+    pub(crate) bary: ID3D12Resource,
+    pub(crate) depth: ID3D12Resource,
+}
+
+#[cfg(feature = "raster-vbuffer")]
+static TARGETS: std::sync::OnceLock<Option<Targets>> = std::sync::OnceLock::new();
+
+/// The hit targets, made at the first pre-pass (the device exists then).
+#[cfg(feature = "raster-vbuffer")]
+pub(crate) fn targets() -> Option<&'static Targets> {
+    TARGETS
+        .get_or_init(|| {
+            let host = crate::host::host()?;
+            make(&host.device)
+        })
+        .as_ref()
+}
+
+#[cfg(feature = "raster-vbuffer")]
+fn make(device: &ID3D12Device) -> Option<Targets> {
+    Some(Targets {
+        ids: texture(
+            device,
+            480,
+            272,
+            DXGI_FORMAT_R32G32B32A32_UINT,
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        )?,
+        bary: texture(
+            device,
+            480,
+            272,
+            DXGI_FORMAT_R32G32B32A32_FLOAT,
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        )?,
+        depth: texture(
+            device,
+            480,
+            272,
+            DXGI_FORMAT_D32_FLOAT,
+            D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        )?,
+    })
+}
+
+#[cfg(feature = "raster-vbuffer")]
+fn texture(
+    device: &ID3D12Device,
+    width: u64,
+    height: u32,
+    format: DXGI_FORMAT,
+    flags: D3D12_RESOURCE_FLAGS,
+    state: D3D12_RESOURCE_STATES,
+) -> Option<ID3D12Resource> {
+    let heap = D3D12_HEAP_PROPERTIES::default();
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Alignment: 0,
+        Width: width,
+        Height: height,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+        Flags: flags,
+    };
+    let mut made: Option<ID3D12Resource> = None;
+    // SAFETY: a live device; the description and heap are plain.
+    unsafe {
+        device
+            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made)
+            .ok()?;
+    }
+    made
+}
+
+#[cfg(feature = "raster-vbuffer")]
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    D3D12_RESOURCE_FLAGS, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_RENDER_TARGET,
+    D3D12_RESOURCE_STATES, D3D12_SHADER_BYTECODE, D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12Device,
+    ID3D12PipelineState, ID3D12Resource,
+};
+#[cfg(feature = "raster-vbuffer")]
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+};
+
+/// The raster VBuffer pre-pass pipeline: the title's vertex stage and
+/// graphics state with the layer's hit pixel shader, two layer-owned
+/// colour targets and a layer-owned depth. `desc` is the title's opaque
+/// pipeline description (root signature, VS, input layout, depth/blend/
+/// rasterizer state); only the PS, the targets and the sample count change.
+#[cfg(feature = "raster-vbuffer")]
+pub(crate) fn hit_pipeline(
+    device: &ID3D12Device,
+    desc: &D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+) -> Option<ID3D12PipelineState> {
+    let bytes = crate::shader_replace::named("raster_vbuffer_hit.pixel.dxil")?;
+    // SAFETY: a plain description; the copy is not dropped (it owns nothing).
+    let mut d = unsafe { std::ptr::read(desc) };
+    d.PS = D3D12_SHADER_BYTECODE {
+        pShaderBytecode: bytes.as_ptr().cast(),
+        BytecodeLength: bytes.len(),
+    };
+    d.RTVFormats = [
+        DXGI_FORMAT_R32G32B32A32_UINT,
+        DXGI_FORMAT_R32G32B32A32_FLOAT,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+    ];
+    d.NumRenderTargets = 2;
+    d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+    d.SampleDesc = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
+    d.SampleMask = u32::MAX;
+    // SAFETY: live bytecode for the call; the host copies it.
+    let pso = unsafe { device.CreateGraphicsPipelineState(&d) }.ok()?;
+    crate::host::name(&pso, || "raster VBuffer hit".into());
+    Some(pso)
+}
 
 static SEEN: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 

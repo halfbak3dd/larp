@@ -316,6 +316,28 @@ fn replacements() {
             jobs.push((path.as_path(), to, profile, heap_size, opt_flag));
         }
     }
+    // The layer's own no-RT shaders (not title replacements): the raster
+    // VBuffer producer. Same dxc, so the public build needs no runtime
+    // compiler. Names carry their stage, as the replacements' do.
+    let extra: Vec<(PathBuf, &'static str, &'static str)> = [
+        ("non-rt/raster_vbuffer_hit.hlsl", "raster_vbuffer_hit.pixel.dxil", "ps_6_1"),
+        ("non-rt/raster_vbuffer_pack.hlsl", "raster_vbuffer_pack.compute.dxil", "cs_6_0"),
+        ("non-rt/raster_vbuffer_record.hlsl", "raster_vbuffer_record.compute.dxil", "cs_6_0"),
+    ]
+    .into_iter()
+    .map(|(rel, name, profile)| (shaders.join(rel), name, profile))
+    .collect();
+    for (from_path, name, profile) in &extra {
+        if !from_path.is_file() {
+            continue;
+        }
+        let to = out.join(name);
+        let from = modified(from_path);
+        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+            continue;
+        }
+        jobs.push((from_path.as_path(), to, *profile, None, "-O3"));
+    }
     if !jobs.is_empty() {
         // Every job runs in the pool (see `parallel_jobs`), largest first, so
         // the longest compiles never start last and run alone.
