@@ -92,6 +92,19 @@ pub mod hdr;
 pub mod hwinfo;
 pub(crate) mod hudless;
 mod host;
+
+/// The high-performance adapter's name and dedicated video memory, for the
+/// launcher's first-run hardware tier (`larp.exe gpu`).
+pub struct GpuInfo {
+    pub name: String,
+    pub vram_bytes: u64,
+}
+
+/// The display adapter the title will use, as the launcher's hardware tier
+/// sees it. `None` when no hardware adapter answers.
+pub fn gpu_info() -> Option<GpuInfo> {
+    host::adapter_info().map(|(name, vram_bytes)| GpuInfo { name, vram_bytes })
+}
 pub mod nvapi;
 mod indirect;
 pub mod list;

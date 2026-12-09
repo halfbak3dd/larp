@@ -166,6 +166,9 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
+    /// The display adapter's name and dedicated memory, and the hardware
+    /// tier the launcher would pick (low at 8 GB or less, else high).
+    Gpu,
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
@@ -313,6 +316,24 @@ fn main() -> Result<()> {
             #[cfg(not(windows))]
             let heap = None;
             recommend::run(exe.as_deref(), apply, heap)
+        }
+        Command::Gpu => {
+            match larp_gpu::gpu_info() {
+                Some(g) => {
+                    let mb = g.vram_bytes / (1024 * 1024);
+                    println!("name={}", g.name);
+                    println!("vram_mb={mb}");
+                    println!(
+                        "tier={}",
+                        if g.vram_bytes <= 8 * 1024 * 1024 * 1024 { "low" } else { "high" }
+                    );
+                }
+                None => {
+                    eprintln!("gpu: no display adapter found");
+                    std::process::exit(1);
+                }
+            }
+            Ok(())
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),

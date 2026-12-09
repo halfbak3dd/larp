@@ -34,10 +34,12 @@ struct PSOut
 };
 
 PSOut main(VSOut input, uint primitive : SV_PrimitiveID,
-           uint instance : SV_InstanceID, float3 bary3 : SV_Barycentrics)
+           float3 bary3 : SV_Barycentrics)
 {
     PSOut o;
-    o.Ids = uint4(instance, primitive, input.Data0, asuint(input.Data6));
+    // The title's VS does not output SV_InstanceID; its TEXCOORD0 carries the
+    // instance data. The pack pass maps it to the consumer's instance index.
+    o.Ids = uint4(input.Data0, primitive, 0, asuint(input.Data6));
     o.Bary = float4(bary3.x, bary3.y, input.Position.z, 1.0f);
     return o;
 }

@@ -649,7 +649,11 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
     });
     // The no-RT VBuffer arm: the title's raster f17 visibility/material path
     // stays; the RT VBuffer writer and its RT consumer do not.
-    if let Some(shader) = shaders.iter().find(|shader| raster_vbuffer_skips(&shader.hash)) {
+    #[cfg(feature = "raster-vbuffer")]
+    let amd = crate::host::host().is_some_and(|host| host.is_amd());
+    #[cfg(not(feature = "raster-vbuffer"))]
+    let amd = false;
+    if let Some(shader) = shaders.iter().find(|shader| raster_vbuffer_skips(&shader.hash, amd)) {
         return Some(shader.hash.as_str());
     }
     if hashes.is_empty() {
@@ -661,13 +665,71 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         .map(|shader| shader.hash.as_str())
 }
 
+// The RT VBuffer chain's consumers (the 189 per-material shading programs)
+// and the five RT shadow programs, 194 in all. 6d7 (the writer) is kept for
+// the water/glass; the title's raster f17 path and cascades stay.
 #[cfg(feature = "raster-vbuffer")]
-fn raster_vbuffer_skips(hash: &str) -> bool {
-    matches!(hash, "6d7fe7745ab9c6d8" | "2bf91065944bcff4")
+const RASTER_SKIPS: [&str; 194] = [
+    "015832d72477fb26", "015ccbad26579e10", "02af016b81284952", "043df98be0270424",
+    "04d46e7934e1fe24", "05b939a0705f27ed", "05ef21a2132db12d", "06989306fb3b54c2",
+    "06bb6e728c7c99bf", "072f5fe96efd27e1", "0753e7f1ebeb1681", "08f914eec26d44e7",
+    "0926a680fc26dcba", "09a142d26deecbba", "0ae69044bfd15035", "0b3d156291158496",
+    "0bb64e3e583c4899", "0d0e7097e89fd890", "0efa55e3d4952b26", "0f1ea383d368b3c9",
+    "130d3d04172e5456", "1351f0efaa452416", "1512b6b81c4072ed", "157d961dc763b8a4",
+    "16622000e3a30bf0", "17829ac71aab4e8d", "18406421ee8b6e8f", "19c48e8df2525284",
+    "1b20028fc5fae124", "1c02f8131c508c75", "1e4947eada3d9ee3", "1f7d589e25ac7ae7",
+    "1f8e2bb1d26f9a53", "203f78efece5bbdf", "230256e20bfd61ab", "231d2daa66789312",
+    "2582aab1c7e668e5", "291be4e50b1272f1", "2bf91065944bcff4", "2c2cefe06f048390",
+    "2c3c2602cf51d780", "2def80b5a6667abc", "32eae53ef2498b71", "38a52b258e5d26bb",
+    "3934246fb674f317", "3a59b63b97ad1abd", "3a6594961b9247e7", "3b47ec04e064477f",
+    "3b741eb770b99f1f", "3b7b226a0af45f46", "3b9d6c2ddaae83d8", "3bc3bfd1cec35a7f",
+    "3c5edc2725a39f30", "3d547602bdedb4eb", "3d7af3f375b862bd", "3e7e04c03727b40c",
+    "3fa1fda35402c93f", "4121071b5398393a", "41217059b1eb768a", "43a9fcb6c2636c61",
+    "44a9625f01769f33", "44dfb4c9f4f58355", "46539424133f9b74", "470abab5c440c9c8",
+    "476446edcac7d521", "479975ca9ff7e370", "49c9aea86d416b02", "4a55d212cc63c4ad",
+    "4c573a76d2eeba04", "4c780a471589d843", "4ca60aafca490f58", "4e69dc8770bf27fc",
+    "5002dc855d7c1bdd", "501f0865fdf45dfd", "5068b601735705a4", "50fe6dbe276e004f",
+    "517535025e084ebd", "52ab310c43b9f99c", "52b84c47ea411af2", "537522c620805a34",
+    "559d9f0184e15fe3", "569d5818db7555f3", "56e546e08e2e0bf5", "57a99301636eec5a",
+    "58a085bb8210cccc", "5d061e6aed59c57d", "5d4ad8bda6371f79", "5dc7c4abc75d1545",
+    "5ececdeb8cd235c2", "5f8cf29b763648eb", "5f970e9e47594541", "61d7c3333b73892d",
+    "631d7f5bc2692fd2", "649850fad69f9228", "67c3552004aca7aa", "6a19b6c520023886",
+    "6a20509b65f9a5f1", "6a608f2053e604b5", "6c86597c4a6c9c5a", "6debf18bceee5f8d",
+    "71d5752d4d13974c", "741a9dbb11726187", "7514cdc54e3c9502", "77af7adee63083f5",
+    "7cb338ecaeac0aa9", "7f05ddab771799a9", "7f6c3d8d319e6d29", "88f6e5d9344943be",
+    "896cd6b48e0b735e", "89cc3adb9b3b587e", "8b789540787ce9b8", "8c9910d177e922b6",
+    "8e8696b916e3b141", "92646708c3651a59", "9453e092e33f7f9c", "9506d52d41abfd92",
+    "9a6eb0b35e956927", "9aa61fc93f91d095", "9cfd9c092e1d5a97", "9d4962b03185c07b",
+    "9dc1b86497754e73", "9f1e01df5796c330", "a1266cc7391ae0d6", "a1b20bc47e3c9597",
+    "a3f168d1790bbff9", "a4169662a3549d17", "a47d0bb7c7e1e8ca", "a4df980a1c65fdbe",
+    "a5399b214713f180", "a5dcdb5ab74beaeb", "a73284b60aa303ed", "a7aef9e157ccc7fb",
+    "a97b0de6386eca68", "a9c43aa1a29e7b32", "aa107f09071811ca", "aac91f96d7555409",
+    "ad1cf51b8a6c7096", "ad8767d2da8435b8", "adc76ddaa3a13d20", "afeea48bbb9913ad",
+    "b084beb3ae6e27e3", "b2ff2ef0d6c98dd7", "b74ef432b1989b12", "b7fc9aa161dbdff0",
+    "bff3758517ad9142", "c1c7f6c2e8d5d2a5", "c3cb00c582d26394", "c47848abe71e05bb",
+    "c59bba942079b5d6", "c5eea4706e290002", "c8a92fb86f31447f", "c8d82097d68afeae",
+    "c985aaf507dd3152", "ccb2ef0f61223a15", "d0130073bb6f7a7d", "d03d2f08eac22af2",
+    "d2b169b82f67ec5b", "d2c52fcd936985b4", "d43289c11944a7a1", "d46dfa0a902264ca",
+    "d5ef4f2bb16d9fa3", "d6dba265fd10bc2b", "d6e3a104264dd4c6", "d84c0ca92452e526",
+    "db40744873920422", "dbdad6ff83aadb1c", "dd18ab2b9c21b361", "de63a341789daddc",
+    "df1c34cb6d9dbcfa", "df28ea82c24dc056", "df68734027b2d0c3", "dffafa6052629c85",
+    "e09b484b7400df95", "e211ec7b25919742", "e2bbb611de6511d4", "e5742545a3591526",
+    "e596f88f20c3ec8f", "e79dd4bd900b4200", "e81277c8be37103b", "e82463dae16a79ee",
+    "e8c962358d862e3f", "eaeb10a22b9d6d7d", "eb47e845b2cb0eba", "ebd66fe3453f755d",
+    "ecdc3a46f8db7a5d", "ee636271b480f425", "efdb8133aabc37fe", "f018c205b5199d39",
+    "f32e9279590aa073", "f60ea2c9d69cac35", "f639f0fc07d7a39b", "fa056dc3e38cde75",
+    "fdfd1675ebbd57bc", "ffa23aec3187f880"
+];
+
+/// Whether a program is in the no-RT skip arm. `amd` is the host card's
+/// vendor: the arm is the AMD no-RT diagnostic, not a public behavior.
+#[cfg(feature = "raster-vbuffer")]
+fn raster_vbuffer_skips(hash: &str, amd: bool) -> bool {
+    amd && RASTER_SKIPS.contains(&hash)
 }
 
 #[cfg(not(feature = "raster-vbuffer"))]
-fn raster_vbuffer_skips(_hash: &str) -> bool {
+fn raster_vbuffer_skips(_hash: &str, _amd: bool) -> bool {
     false
 }
 
@@ -1145,5 +1207,47 @@ mod stream_tests {
         // Checked arithmetic still rejects wrapped offsets and ends.
         assert_eq!(subobject_end(usize::MAX, 8, 4, usize::MAX), None);
         assert_eq!(subobject_end(usize::MAX - 3, 8, 4, usize::MAX), None);
+    }
+}
+
+#[cfg(all(test, feature = "raster-vbuffer"))]
+mod raster_skip_tests {
+    use super::*;
+
+    #[test]
+    fn raster_skip_list_is_the_194_arm() {
+        assert_eq!(RASTER_SKIPS.len(), 194);
+        let unique: std::collections::HashSet<_> = RASTER_SKIPS.iter().collect();
+        assert_eq!(unique.len(), RASTER_SKIPS.len(), "duplicate hash in RASTER_SKIPS");
+        for hash in RASTER_SKIPS {
+            assert_eq!(hash.len(), 16);
+            assert!(
+                hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "not 16 lowercase hex: {hash}"
+            );
+        }
+        assert!(RASTER_SKIPS.contains(&"2bf91065944bcff4"));
+        assert!(!RASTER_SKIPS.contains(&"6d7fe7745ab9c6d8"));
+        for hash in ["2d0cace65bc05bb2", "1df91ec81a678fd0", "bfad8c6743ac5977", "3cf39f4495b908d0"] {
+            assert!(!RASTER_SKIPS.contains(&hash), "{hash} is a title program, not a skip");
+        }
+    }
+
+    #[test]
+    fn raster_skip_gate_needs_amd_and_the_list() {
+        assert!(raster_vbuffer_skips("2bf91065944bcff4", true));
+        assert!(!raster_vbuffer_skips("2bf91065944bcff4", false));
+        assert!(!raster_vbuffer_skips("6d7fe7745ab9c6d8", true));
+        assert!(!raster_vbuffer_skips("0000000000000000", true));
+    }
+}
+
+#[cfg(all(test, not(feature = "raster-vbuffer")))]
+mod raster_skip_off_tests {
+    use super::*;
+
+    #[test]
+    fn the_arm_is_off_without_the_feature() {
+        assert!(!raster_vbuffer_skips("2bf91065944bcff4", true));
     }
 }

@@ -3360,6 +3360,36 @@ fn the_card_line_names_the_card_its_driver_and_its_memory() {
     );
 }
 
+/// The high-performance hardware adapter's name and dedicated video memory
+/// in bytes, for the launcher's hardware tier. No D3D12 device is made.
+pub(crate) fn adapter_info() -> Option<(String, u64)> {
+    // SAFETY: a DXGI factory and adapter queries; nothing outlives the call.
+    unsafe {
+        let factory = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
+        let mut idx = 0u32;
+        while let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+            idx,
+            DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+        ) {
+            idx += 1;
+            let Ok(desc) = adapter.GetDesc1() else { continue };
+            if (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0 {
+                continue;
+            }
+            let end = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            return Some((
+                String::from_utf16_lossy(&desc.Description[..end]),
+                desc.DedicatedVideoMemory as u64,
+            ));
+        }
+    }
+    None
+}
+
 /// Selects the first high-performance hardware D3D12 adapter that supports
 /// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
 /// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. Falls back to the

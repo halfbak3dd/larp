@@ -113,7 +113,8 @@ fn texture(
 
 #[cfg(feature = "raster-vbuffer")]
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
+    D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD, D3D12_BLEND_ZERO, D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+    D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_LOGIC_OP_NOOP, D3D12_RENDER_TARGET_BLEND_DESC,
     D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
     D3D12_RESOURCE_FLAGS, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_RENDER_TARGET,
@@ -126,22 +127,23 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 
-/// The raster VBuffer pre-pass pipeline: the title's vertex stage and
-/// graphics state with the layer's hit pixel shader, two layer-owned
-/// colour targets and a layer-owned depth. `desc` is the title's opaque
-/// pipeline description (root signature, VS, input layout, depth/blend/
-/// rasterizer state); only the PS, the targets and the sample count change.
+/// The hit pre-pass description: the title's opaque state with the hit pixel
+/// shader and the two layer targets. The targets are UINT/float and the depth
+/// is D32, so blending is off and the stencil is disabled; either one makes
+/// `CreateGraphicsPipelineState` refuse the description.
 #[cfg(feature = "raster-vbuffer")]
-pub(crate) fn hit_pipeline(
-    device: &ID3D12Device,
+pub(crate) fn hit_desc(
     desc: &D3D12_GRAPHICS_PIPELINE_STATE_DESC,
-) -> Option<ID3D12PipelineState> {
-    let bytes = crate::shader_replace::named("raster_vbuffer_hit.pixel.dxil")?;
-    // SAFETY: a plain description; the copy is not dropped (it owns nothing).
+    ps: &[u8],
+) -> D3D12_GRAPHICS_PIPELINE_STATE_DESC {
+    // SAFETY: a plain description; the copy borrows the pointers it came with
+    // (the root signature, the VS/input layout), which outlive the call. The
+    // windows description holds the root signature in `ManuallyDrop`, so
+    // dropping the copy releases nothing.
     let mut d = unsafe { std::ptr::read(desc) };
     d.PS = D3D12_SHADER_BYTECODE {
-        pShaderBytecode: bytes.as_ptr().cast(),
-        BytecodeLength: bytes.len(),
+        pShaderBytecode: ps.as_ptr().cast(),
+        BytecodeLength: ps.len(),
     };
     d.RTVFormats = [
         DXGI_FORMAT_R32G32B32A32_UINT,
@@ -157,8 +159,56 @@ pub(crate) fn hit_pipeline(
     d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     d.SampleDesc = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
     d.SampleMask = u32::MAX;
+    d.BlendState.RenderTarget[0] = no_blend();
+    d.BlendState.RenderTarget[1] = no_blend();
+    d.DepthStencilState.StencilEnable = false.into();
+    d
+}
+
+/// A render-target blend state that writes the fragment as it is. Blending is
+/// illegal on the hit targets' `R32G32B32A32_UINT` first target.
+#[cfg(feature = "raster-vbuffer")]
+fn no_blend() -> D3D12_RENDER_TARGET_BLEND_DESC {
+    D3D12_RENDER_TARGET_BLEND_DESC {
+        BlendEnable: false.into(),
+        LogicOpEnable: false.into(),
+        SrcBlend: D3D12_BLEND_ONE,
+        DestBlend: D3D12_BLEND_ZERO,
+        BlendOp: D3D12_BLEND_OP_ADD,
+        SrcBlendAlpha: D3D12_BLEND_ONE,
+        DestBlendAlpha: D3D12_BLEND_ZERO,
+        BlendOpAlpha: D3D12_BLEND_OP_ADD,
+        LogicOp: D3D12_LOGIC_OP_NOOP,
+        RenderTargetWriteMask: 0xF,
+    }
+}
+
+/// The raster VBuffer pre-pass pipeline, or `None` (logged) when the hit
+/// shader or the host refuses it. `desc` is the title's opaque pipeline
+/// description.
+#[cfg(feature = "raster-vbuffer")]
+pub(crate) fn hit_pipeline(
+    device: &ID3D12Device,
+    desc: &D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+) -> Option<ID3D12PipelineState> {
+    let Some(bytes) = crate::shader_replace::named("raster_vbuffer_hit.pixel.dxil") else {
+        tracing::warn!(
+            "raster VBuffer hit: the hit shader is not in the replacement folder; the pre-pass is off"
+        );
+        return None;
+    };
+    let d = hit_desc(desc, &bytes);
     // SAFETY: live bytecode for the call; the host copies it.
-    let pso = unsafe { device.CreateGraphicsPipelineState(&d) }.ok()?;
+    let pso = match unsafe { device.CreateGraphicsPipelineState(&d) } {
+        Ok(pso) => pso,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "raster VBuffer hit: the host refused the pipeline; the pre-pass is off"
+            );
+            return None;
+        }
+    };
     crate::host::name(&pso, || "raster VBuffer hit".into());
     Some(pso)
 }

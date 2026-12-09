@@ -232,6 +232,7 @@ fn replacements() {
             compiler.display()
         );
     }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_RASTER_VBUFFER");
     let mut files = source_files(&sources).unwrap_or_else(|e| {
         panic!(
             "{e}; include `shaders/replace` (also in sparse checkouts); refusing incomplete build"
@@ -317,16 +318,20 @@ fn replacements() {
         }
     }
     // The layer's own no-RT shaders (not title replacements): the raster
-    // VBuffer producer. Same dxc, so the public build needs no runtime
-    // compiler. Names carry their stage, as the replacements' do.
-    let extra: Vec<(PathBuf, &'static str, &'static str)> = [
-        ("non-rt/raster_vbuffer_hit.hlsl", "raster_vbuffer_hit.pixel.dxil", "ps_6_1"),
-        ("non-rt/raster_vbuffer_pack.hlsl", "raster_vbuffer_pack.compute.dxil", "cs_6_0"),
-        ("non-rt/raster_vbuffer_record.hlsl", "raster_vbuffer_record.compute.dxil", "cs_6_0"),
-    ]
-    .into_iter()
-    .map(|(rel, name, profile)| (shaders.join(rel), name, profile))
-    .collect();
+    // VBuffer hit pre-pass. Compiled only with the `raster-vbuffer` feature,
+    // so the public build's replacement folder is unchanged. Same dxc, so no
+    // runtime compiler is needed.
+    let extra: Vec<(PathBuf, &'static str, &'static str)> =
+        if std::env::var_os("CARGO_FEATURE_RASTER_VBUFFER").is_some() {
+            [
+                ("non-rt/raster_vbuffer_hit.hlsl", "raster_vbuffer_hit.pixel.dxil", "ps_6_1"),
+            ]
+            .into_iter()
+            .map(|(rel, name, profile)| (shaders.join(rel), name, profile))
+            .collect()
+        } else {
+            Vec::new()
+        };
     for (from_path, name, profile) in &extra {
         if !from_path.is_file() {
             continue;
