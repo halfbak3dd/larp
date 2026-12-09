@@ -227,6 +227,13 @@ fn parse_budget_mb(value: &str) -> Result<u64, String> {
     }
 }
 
+/// The hardware tier for a card's dedicated video memory: 8 GiB or less is
+/// the 8 GB tier (Series S and its stream budget), more is the full tier
+/// (Series X).
+fn gpu_tier(vram_bytes: u64) -> &'static str {
+    if vram_bytes <= 8 * 1024 * 1024 * 1024 { "low" } else { "high" }
+}
+
 fn main() -> Result<()> {
     agility::choose();
     larp_core::logging::init();
@@ -323,10 +330,7 @@ fn main() -> Result<()> {
                     let mb = g.vram_bytes / (1024 * 1024);
                     println!("name={}", g.name);
                     println!("vram_mb={mb}");
-                    println!(
-                        "tier={}",
-                        if g.vram_bytes <= 8 * 1024 * 1024 * 1024 { "low" } else { "high" }
-                    );
+                    println!("tier={}", gpu_tier(g.vram_bytes));
                 }
                 None => {
                     eprintln!("gpu: no display adapter found");
@@ -353,7 +357,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{describe_game_dir, parse_budget_mb, Cli};
+    use super::{describe_game_dir, gpu_tier, parse_budget_mb, Cli};
     use clap::Parser;
 
     #[test]
@@ -400,6 +404,13 @@ mod tests {
             Cli::try_parse_from(["larp", "nv-profile", "--mb", "1024", "--exe", "other.exe"])
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn the_gpu_tier_is_low_at_eight_gib_and_high_above_it() {
+        assert_eq!(gpu_tier(8 * 1024 * 1024 * 1024), "low");
+        assert_eq!(gpu_tier(8 * 1024 * 1024 * 1024 + 1), "high");
+        assert_eq!(gpu_tier(16 * 1024 * 1024 * 1024), "high");
     }
 
     #[test]

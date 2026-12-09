@@ -585,6 +585,7 @@ pub(crate) struct HostPipeline {
     /// The raster VBuffer pre-pass variant: the title's vertex stage with
     /// the layer's hit pixel shader, for the title's opaque visibility
     /// program. `None` otherwise.
+    #[cfg(feature = "raster-vbuffer")]
     pub(crate) raster: Option<ID3D12PipelineState>,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
@@ -903,6 +904,7 @@ impl HostPipeline {
                 samples: 1,
                 sample_mask: u32::MAX,
                 quad_stage: false,
+                #[cfg(feature = "raster-vbuffer")]
                 raster: None,
                 card_name: std::sync::OnceLock::new(),
             });
@@ -961,6 +963,7 @@ impl HostPipeline {
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
+                #[cfg(feature = "raster-vbuffer")]
                 raster: None,
                 card_name: std::sync::OnceLock::new(),
             });
@@ -1084,8 +1087,6 @@ impl HostPipeline {
         } else {
             None
         };
-        #[cfg(not(feature = "raster-vbuffer"))]
-        let raster = None;
         Some(HostPipeline {
             compute: false,
             mesh: false,
@@ -1099,6 +1100,7 @@ impl HostPipeline {
             samples: g.samples.Count.max(1),
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
+            #[cfg(feature = "raster-vbuffer")]
             raster,
             card_name: std::sync::OnceLock::new(),
             state: {

@@ -251,3 +251,41 @@ pub(crate) fn note_draw(
         "raster VBuffer: first draw for pipeline"
     );
 }
+
+#[cfg(all(test, feature = "raster-vbuffer"))]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R8G8B8A8_UNORM,
+    };
+
+    #[test]
+    fn the_hit_description_sets_the_hit_targets_and_disables_blending_and_stencil() {
+        let mut title = D3D12_GRAPHICS_PIPELINE_STATE_DESC::default();
+        title.NumRenderTargets = 8;
+        title.RTVFormats = [DXGI_FORMAT_R8G8B8A8_UNORM; 8];
+        title.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        title.SampleDesc = DXGI_SAMPLE_DESC { Count: 4, Quality: 2 };
+        title.BlendState.RenderTarget[0].BlendEnable = true.into();
+        title.DepthStencilState.StencilEnable = true.into();
+
+        let ps = [0x44u8, 0x58, 0x49, 0x4c];
+        let hit = hit_desc(&title, &ps);
+
+        assert_eq!(hit.NumRenderTargets, 2);
+        assert_eq!(hit.RTVFormats[0], DXGI_FORMAT_R32G32B32A32_UINT);
+        assert_eq!(hit.RTVFormats[1], DXGI_FORMAT_R32G32B32A32_FLOAT);
+        assert_eq!(hit.RTVFormats[2], DXGI_FORMAT_UNKNOWN);
+        assert_eq!(hit.DSVFormat, DXGI_FORMAT_D32_FLOAT);
+        assert_eq!(hit.SampleDesc.Count, 1);
+        assert_eq!(hit.SampleDesc.Quality, 0);
+        assert_eq!(hit.SampleMask, u32::MAX);
+        assert!(!hit.BlendState.RenderTarget[0].BlendEnable.as_bool());
+        assert!(!hit.BlendState.RenderTarget[1].BlendEnable.as_bool());
+        assert!(!hit.DepthStencilState.StencilEnable.as_bool());
+        assert_eq!(hit.PS.BytecodeLength, ps.len());
+        assert_eq!(hit.PS.pShaderBytecode, ps.as_ptr().cast::<std::ffi::c_void>());
+        // The description is copied: the title's own is untouched.
+        assert_eq!(title.NumRenderTargets, 8);
+    }
+}
