@@ -1,3 +1,8 @@
+[build]
+# Ported from VODKA's packaging: x86-64-v3 for the Ryzen 7 5700X3D and 3700X
+# (both have AVX2/BMI2/FMA). A public build needs a non-v3 fallback.
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
 [env]
 # Tracy's client (`larp-tracy`, feature `tracy`) without call stacks: the
 # layer asks for none, and on Windows their set-up loads every module's
